@@ -19,6 +19,8 @@ pub enum Diagnostic {
     },
     /// E003 marks a dispatch entry with no registered system.
     UnknownSystem(Spanned<String>),
+    /// E009 reports invalid DSL syntax.
+    InvalidSyntax { span: Span, message: String },
     /// E010 reports a traversal, file read, or JSON error at a path.
     SourceError {
         /// File or directory involved in the failure.
@@ -83,6 +85,27 @@ impl Diagnostic {
                     .finish()
                     .write(sources, out)
             }
+            Diagnostic::DuplicateDefinition {
+                kind,
+                name,
+                original,
+                duplicate,
+            } => todo!(),
+            Diagnostic::UnknownSystem(spanned) => todo!(),
+            Diagnostic::InvalidSyntax { span, message } => {
+                Report::build(ReportKind::Error, span.clone())
+                    .with_config(config)
+                    .with_code("E009")
+                    .with_message("Syntax error")
+                    .with_label(
+                        Label::new(span.clone())
+                            .with_color(Color::Red)
+                            .with_message(message),
+                    )
+                    .finish()
+                    .write(sources, out)
+            }
+            Diagnostic::SourceError { path, message } => todo!(),
         }
     }
 }

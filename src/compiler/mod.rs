@@ -43,7 +43,20 @@ impl Project {
                         let Some(text) = project.read(path) else {
                             continue;
                         };
-                        for definition in parser::parse(kind, path, &text) {
+
+                        let definitions =
+                            parser::parse(kind, path, &text).unwrap_or_else(|errors| {
+                                for error in errors {
+                                    project.diagnostics.push(Diagnostic::InvalidSyntax {
+                                        message: error.to_string(),
+                                        span: (path.to_owned(), error.span().into_range()),
+                                    });
+                                }
+
+                                vec![]
+                            });
+
+                        for definition in definitions {
                             if let Err(error) = project.registry.register(kind, definition) {
                                 project.diagnostics.push(error);
                             }
@@ -112,6 +125,42 @@ impl Project {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn highlights_missing_semicolon() {
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+
+        for dir in [SYSTEMS_DIR, COMPONENTS_DIR, STRUCTS_DIR] {
+            fs::create_dir_all(root.join(dir)).unwrap();
+        }
+
+        fs::write(root.join(DISPATCH_FILE), "[]").unwrap();
+
+        fs::write(
+            root.join(STRUCTS_DIR).join("vec2.fg"),
+            "struct Vec2 { i32 x };",
+        )
+        .unwrap();
+
+        let mut project = Project::load(&root);
+        fs::remove_dir_all(root).unwrap();
+
+        assert_eq!(project.diagnostics.len(), 1);
+
+        let mut buf = Vec::new();
+
+        project.diagnostics[0]
+            .write(&mut project.sources, &mut buf, false)
+            .unwrap();
+
+        let output = String::from_utf8(buf).unwrap();
+
+        println!("{output}");
+
+        assert!(output.contains("E009"));
+        assert!(output.contains("vec2.fg:1:21"));
+        assert!(output.contains("expected"));
+    }
 
     #[test]
     fn dispatch_reports_missing_systems_at_their_names() {
@@ -185,5 +234,40 @@ mod tests {
                     .is_err()
             );
         }
+    }
+
+    #[test]
+    fn project_loads_struct_from_fg_file() {
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+
+        for dir in [SYSTEMS_DIR, COMPONENTS_DIR, STRUCTS_DIR] {
+            fs::create_dir_all(root.join(dir)).unwrap();
+        }
+
+        fs::write(root.join(DISPATCH_FILE), "[]").unwrap();
+
+        fs::write(
+            root.join(STRUCTS_DIR).join("vec2.fg"),
+            r#"
+            struct Vec2 {
+                i32 x;
+                i32 y;
+            };
+            "#,
+        )
+        .unwrap();
+
+        let project = Project::load(&root);
+
+        fs::remove_dir_all(root).unwrap();
+
+        assert!(project.diagnostics.is_empty());
+
+        assert!(
+            project
+                .registry
+                .get(DefinitionKind::Struct, "Vec2")
+                .is_some()
+        );
     }
 }
