@@ -1,64 +1,56 @@
-use std::{collections::HashSet, path::PathBuf};
+//! Initialize the project layout and report validation errors on standard error.
 
-use crate::dsl::*;
+use std::{
+    fs,
+    io::{self, IsTerminal, Write},
+    path::Path,
+    process::ExitCode,
+};
 
 #[macro_use]
 mod macros;
 
+pub mod compiler;
 mod dsl;
 
-fn main() {
-    println!("Hello, world!");
-    FileStore::init();
+const PROJECT_DIR: &str = "_f-game-builder/";
+const SYSTEMS_DIR: &str = "systems/";
+const STRUCTS_DIR: &str = "structs/";
+const COMPONENTS_DIR: &str = "components/";
+const DISPATCH_FILE: &str = "dispatch.json";
+
+/// Print all collected diagnostics before returning a failing exit status.
+fn main() -> io::Result<ExitCode> {
+    let mut project = FileStore::init()?;
+    let mut stderr = io::stderr().lock();
+    // Keep redirected output and captured test logs free of ANSI escapes.
+    let color = stderr.is_terminal();
+    for diagnostic in &project.diagnostics {
+        diagnostic.write(&mut project.sources, &mut stderr, color)?;
+    }
+    Ok(if project.diagnostics.is_empty() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
 }
 
-const PROJECT_DIR: &'static str = "_f-game-builder/";
-const SYSTEMS_DIR: &'static str = "systems/";
-const STRUCTS_DIR: &'static str = "structs/";
-const COMPONENTS_DIR: &'static str = "components/";
-const DISPATCH_FILE: &'static str = "dispatch.json";
-
+/// Creates the on-disk project layout relative to the working directory.
 pub struct FileStore;
 impl FileStore {
-    fn project_dir() -> PathBuf {
-        PROJECT_DIR.into()
-    }
-
-    pub fn init() {
-        vec![SYSTEMS_DIR, STRUCTS_DIR, COMPONENTS_DIR]
-            .iter()
-            .for_each(|p| std::fs::create_dir_all(Self::project_dir().join(p)).unwrap());
-
-        let dispatch_file = Self::project_dir().join(DISPATCH_FILE);
-        if !dispatch_file.exists() {
-            let contents: Vec<String> = vec![];
-            std::fs::write(dispatch_file, serde_json::to_string(&contents).unwrap()).unwrap();
+    /// Create missing folders and an empty dispatch list, then load the project.
+    /// Setup failures return an I/O error. Validation errors stay on the project.
+    pub fn init() -> io::Result<compiler::Project> {
+        let root = Path::new(PROJECT_DIR);
+        for folder in [SYSTEMS_DIR, STRUCTS_DIR, COMPONENTS_DIR] {
+            fs::create_dir_all(root.join(folder))?;
         }
-
-        // Now verify things load properly
-        let systems = Self::systems();
-        let components = Self::components();
-        let structs = Self::structs();
-    }
-
-    /// Returns all systems for the project.
-    pub fn systems() -> HashSet<System> {
-        let folder = Self::project_dir().join(SYSTEMS_DIR);
-        todo!("Return err if duplicate ones exist");
-        todo!("Parse out systems");
-    }
-
-    /// Returns all components for the project.
-    pub fn components() -> HashSet<Component> {
-        let folder = Self::project_dir().join(COMPONENTS_DIR);
-        todo!("Return err if duplicate ones exist");
-        todo!("Parse out components")
-    }
-
-    /// Returns all components for the project.
-    pub fn structs() -> HashSet<Struct> {
-        let folder = Self::project_dir().join(STRUCTS_DIR);
-        todo!("Return err if duplicate ones exist");
-        todo!("Parse out structs")
+        // Atomic creation preserves an existing dispatch list even during concurrent starts.
+        match fs::File::create_new(root.join(DISPATCH_FILE)) {
+            Ok(mut file) => file.write_all(b"[]")?,
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
+        Ok(compiler::Project::load(root))
     }
 }

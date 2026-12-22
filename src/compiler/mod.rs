@@ -1,0 +1,189 @@
+//! Discover project files, register declarations, then validate dispatch references.
+
+mod diagnostic;
+mod parser;
+mod registry;
+mod source;
+
+pub use diagnostic::Diagnostic;
+pub use registry::{Definition, DefinitionKind, Registry};
+pub use source::{Sources, Span, Spanned};
+
+use crate::{COMPONENTS_DIR, DISPATCH_FILE, STRUCTS_DIR, SYSTEMS_DIR};
+use std::{fs, path::Path};
+use walkdir::WalkDir;
+
+/// The results of one load, including any declarations recovered before errors.
+#[derive(Default)]
+pub struct Project {
+    /// The first declaration of each name within its namespace.
+    pub registry: Registry,
+    /// File snapshots used to render this load’s diagnostics.
+    pub sources: Sources,
+    /// Errors in discovery and validation order.
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+impl Project {
+    /// Scan an existing project root and collect errors across files.
+    /// Inspect [`Self::diagnostics`] before using the registry to build a world.
+    pub fn load(root: &Path) -> Self {
+        let mut project = Self::default();
+        for (folder, kind) in [
+            (SYSTEMS_DIR, DefinitionKind::System),
+            (COMPONENTS_DIR, DefinitionKind::Component),
+            (STRUCTS_DIR, DefinitionKind::Struct),
+        ] {
+            let dir = root.join(folder);
+            // Stable traversal makes the first declaration reproducible across runs.
+            for entry in WalkDir::new(&dir).sort_by_file_name() {
+                match entry {
+                    Ok(file) if file.file_type().is_file() => {
+                        let path = file.path();
+                        let Some(text) = project.read(path) else {
+                            continue;
+                        };
+                        for definition in parser::parse(kind, path, &text) {
+                            if let Err(error) = project.registry.register(kind, definition) {
+                                project.diagnostics.push(error);
+                            }
+                        }
+                        project.sources.insert(path.to_owned(), text);
+                    }
+                    Ok(_) => {}
+                    Err(error) => project.diagnostics.push(Diagnostic::SourceError {
+                        path: error.path().unwrap_or(&dir).to_owned(),
+                        message: error.to_string(),
+                    }),
+                }
+            }
+        }
+        // Resolve references only after every definition folder has been scanned.
+        let path = root.join(DISPATCH_FILE);
+        if let Some(text) = project.read(&path) {
+            if let Err(error) = project.check_dispatch(&path, &text) {
+                project.diagnostics.push(Diagnostic::SourceError {
+                    path: path.clone(),
+                    message: format!("Expected a JSON array of system names: {error}"),
+                });
+            }
+            project.sources.insert(path, text);
+        }
+        project
+    }
+
+    /// Record unreadable files and let the caller continue scanning.
+    fn read(&mut self, path: &Path) -> Option<String> {
+        fs::read_to_string(path)
+            .map_err(|error| {
+                self.diagnostics.push(Diagnostic::SourceError {
+                    path: path.to_owned(),
+                    message: error.to_string(),
+                });
+            })
+            .ok()
+    }
+
+    /// Resolve each decoded JSON string in dispatch order. Missing systems add
+    /// diagnostics and allow validation to continue. Invalid JSON or a non-string
+    /// entry returns a deserialization error to the caller.
+    fn check_dispatch(&mut self, path: &Path, text: &str) -> serde_json::Result<()> {
+        // Borrow the original JSON tokens so escapes and repeated names retain exact spans.
+        let entries: Vec<&serde_json::value::RawValue> = serde_json::from_str(text)?;
+        for entry in entries {
+            let raw = entry.get();
+            let name: String = serde_json::from_str(raw)?;
+            if self.registry.get(DefinitionKind::System, &name).is_none() {
+                // Each raw token borrows from the same input buffer. Its byte offset
+                // plus the token length gives the range, including any JSON escapes.
+                // Exclude the two quotes when highlighting the name.
+                let start = raw.as_ptr() as usize - text.as_ptr() as usize;
+                self.diagnostics.push(Diagnostic::UnknownSystem(Spanned {
+                    value: name,
+                    span: (path.to_owned(), start + 1..start + raw.len() - 1),
+                }));
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn dispatch_reports_missing_systems_at_their_names() {
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        fs::create_dir_all(&root).unwrap();
+        for dir in [
+            crate::SYSTEMS_DIR,
+            crate::COMPONENTS_DIR,
+            crate::STRUCTS_DIR,
+        ] {
+            fs::create_dir_all(root.join(dir)).unwrap();
+        }
+        fs::write(root.join("dispatch.json"), r#"["Move", "Render"]"#).unwrap();
+        let mut project = Project::load(&root);
+        // Rendering must still work after the source files disappear.
+        fs::remove_dir_all(root).unwrap();
+
+        assert_eq!(project.diagnostics.len(), 2);
+        for (error, name) in project.diagnostics.iter().zip(["Move", "Render"]) {
+            let mut output = Vec::new();
+            error
+                .write(&mut project.sources, &mut output, false)
+                .unwrap();
+            let output = String::from_utf8(output).unwrap();
+            assert!(
+                output.contains(&format!("Unknown system `{name}`")),
+                "{output}"
+            );
+            assert!(output.contains("dispatch.json"), "{output}");
+        }
+    }
+
+    #[test]
+    fn dispatch_uses_decoded_names_and_original_byte_ranges() {
+        let mut project = Project::default();
+        project
+            .registry
+            .register(
+                DefinitionKind::System,
+                Definition {
+                    value: "Move".into(),
+                    span: ("move.fg".into(), 0..4),
+                },
+            )
+            .unwrap();
+        // The escaped spelling resolves to Move. Each repeated é needs its own span.
+        let text = r#"["M\u006fve","é","é","\u0041"]"#;
+        project
+            .check_dispatch(Path::new(DISPATCH_FILE), text)
+            .unwrap();
+        let errors: Vec<_> = project
+            .diagnostics
+            .iter()
+            .map(|error| {
+                let Diagnostic::UnknownSystem(name) = error else {
+                    panic!("{error:?}")
+                };
+                (name.value.as_str(), name.span.1.clone())
+            })
+            .collect();
+        assert_eq!(errors, [("é", 14..16), ("é", 19..21), ("A", 24..30)]);
+    }
+
+    #[test]
+    fn malformed_dispatch_is_rejected() {
+        // Cover wrong container types, a non-string entry, and truncated JSON.
+        for text in ["{}", "[1]", "[", "null"] {
+            assert!(
+                Project::default()
+                    .check_dispatch(Path::new(DISPATCH_FILE), text)
+                    .is_err()
+            );
+        }
+    }
+}

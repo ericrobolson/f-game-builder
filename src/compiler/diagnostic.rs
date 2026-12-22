@@ -1,0 +1,88 @@
+//! Render compiler errors using the source snapshots from the same project load.
+
+use super::{DefinitionKind, Sources, Span, Spanned};
+use ariadne::{Color, Config, IndexType, Label, Report, ReportKind};
+use std::{
+    io::{self, Write},
+    path::PathBuf,
+};
+
+/// A validation or loading error that can be rendered after the scan finishes.
+#[derive(Debug)]
+pub enum Diagnostic {
+    /// E001 links a later declaration to the first one in its namespace.
+    DuplicateDefinition {
+        kind: DefinitionKind,
+        name: String,
+        original: Span,
+        duplicate: Span,
+    },
+    /// E003 marks a dispatch entry with no registered system.
+    UnknownSystem(Spanned<String>),
+    /// E010 reports a traversal, file read, or JSON error at a path.
+    SourceError {
+        /// File or directory involved in the failure.
+        path: PathBuf,
+        /// Underlying error with any available line and column information.
+        message: String,
+    },
+}
+
+impl Diagnostic {
+    /// Write one diagnostic to a terminal or buffer. The caller supplies the
+    /// source cache for all referenced spans and controls ANSI color output.
+    pub fn write(&self, sources: &mut Sources, mut out: impl Write, color: bool) -> io::Result<()> {
+        // Parser offsets count UTF-8 bytes, including bytes in multibyte characters.
+        let config = Config::default()
+            .with_index_type(IndexType::Byte)
+            .with_color(color);
+        match self {
+            Self::UnknownSystem(system) => Report::build(ReportKind::Error, system.span.clone())
+                .with_config(config)
+                .with_code("E003")
+                .with_message(format!("Unknown system `{}`", system.value))
+                .with_label(
+                    Label::new(system.span.clone())
+                        .with_color(Color::Red)
+                        .with_message("No system with this name was defined"),
+                )
+                .with_help("Check the spelling or remove this dispatch entry.")
+                .finish()
+                .write(sources, out),
+            Self::SourceError { path, message } => {
+                // A failed read may leave no source text for Ariadne to highlight.
+                writeln!(out, "Error [E010]: {}: {message}", path.display())
+            }
+            Self::DuplicateDefinition {
+                kind,
+                name,
+                original,
+                duplicate,
+            } => {
+                let noun = match kind {
+                    DefinitionKind::System => "system",
+                    DefinitionKind::Component => "component",
+                    DefinitionKind::Struct => "struct",
+                };
+                // Anchor the report at the new declaration and show the original for context.
+                Report::build(ReportKind::Error, duplicate.clone())
+                    .with_config(config)
+                    .with_code("E001")
+                    .with_message(format!("Duplicate {noun} `{name}`"))
+                    .with_label(
+                        Label::new(original.clone())
+                            .with_color(Color::Blue)
+                            .with_message("First defined here"),
+                    )
+                    .with_label(
+                        Label::new(duplicate.clone())
+                            .with_color(Color::Red)
+                            .with_message("Duplicate definition"),
+                    )
+                    .with_help(format!("Rename or remove one of these {noun} definitions."))
+                    .finish()
+                    .write(sources, out)
+            }
+        }
+    }
+}
