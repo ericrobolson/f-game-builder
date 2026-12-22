@@ -11,6 +11,8 @@ pub struct System {
     pub reads: HashSet<ComponentId>,
     /// The components that are written in this system
     pub writes: HashSet<ComponentId>,
+    /// A description of the system
+    pub description: String,
 }
 impl System {
     /// Whether the system can be parallelized with another system.
@@ -25,11 +27,12 @@ impl System {
 mod tests {
     use super::*;
 
-    fn system(id: u128, reads: &[u128], writes: &[u128]) -> System {
+    fn system(id: u8, reads: &[u8], writes: &[u8]) -> System {
         System {
-            id: SystemId(id),
-            reads: reads.iter().copied().map(ComponentId).collect(),
-            writes: writes.iter().copied().map(ComponentId).collect(),
+            description: "Blah".into(),
+            id: SystemId([id; 32]),
+            reads: reads.iter().map(|&id| ComponentId([id; 32])).collect(),
+            writes: writes.iter().map(|&id| ComponentId([id; 32])).collect(),
         }
     }
 

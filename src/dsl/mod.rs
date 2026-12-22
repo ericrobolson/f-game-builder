@@ -75,7 +75,7 @@ mod tests {
             system_dispatches: vec![],
         };
         assert!(world.parallelized_dispatches().is_empty());
-        world.system_dispatches.push(SystemId(99));
+        world.system_dispatches.push(SystemId([99; 32]));
         assert!(world.parallelized_dispatches().is_empty());
     }
 
@@ -83,26 +83,32 @@ mod tests {
     fn shared_reads_group_together_and_a_write_starts_a_new_batch() {
         let mut world = World {
             systems: HashMap::new(),
-            system_dispatches: vec![SystemId(1), SystemId(99), SystemId(2), SystemId(3)],
+            system_dispatches: vec![
+                SystemId([1; 32]),
+                SystemId([99; 32]),
+                SystemId([2; 32]),
+                SystemId([3; 32]),
+            ],
         };
         for id in 1..=3 {
             let mut system = System {
-                id: SystemId(id),
+                description: "Blah".into(),
+                id: SystemId([id; 32]),
                 reads: HashSet::new(),
                 writes: HashSet::new(),
             };
             if id == 3 {
-                system.writes.insert(ComponentId(1));
+                system.writes.insert(ComponentId([1; 32]));
             } else {
-                system.reads.insert(ComponentId(1));
+                system.reads.insert(ComponentId([1; 32]));
             }
             world.systems.insert(system.id.clone(), system);
         }
         assert_eq!(
             world.parallelized_dispatches(),
             vec![
-                Dispatch(vec![SystemId(1), SystemId(2)]),
-                Dispatch(vec![SystemId(3)])
+                Dispatch(vec![SystemId([1; 32]), SystemId([2; 32])]),
+                Dispatch(vec![SystemId([3; 32])])
             ]
         );
     }
