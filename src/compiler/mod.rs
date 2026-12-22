@@ -6,6 +6,8 @@ mod registry;
 mod source;
 
 pub use diagnostic::Diagnostic;
+use parser::ParsedDefinition;
+pub use parser::{ParsedField, ParsedStruct};
 pub use registry::{Definition, DefinitionKind, Registry};
 pub use source::{Sources, Span, Spanned};
 
@@ -22,6 +24,8 @@ pub struct Project {
     pub sources: Sources,
     /// Errors in discovery and validation order.
     pub diagnostics: Vec<Diagnostic>,
+    /// Successfully registered structs awaiting semantic validation.
+    pub parsed_structs: Vec<ParsedStruct>,
 }
 
 impl Project {
@@ -57,8 +61,13 @@ impl Project {
                             });
 
                         for definition in definitions {
-                            if let Err(error) = project.registry.register(kind, definition) {
-                                project.diagnostics.push(error);
+                            match definition {
+                                ParsedDefinition::Struct(decl) => {
+                                    match project.registry.register(kind, decl.name.clone()) {
+                                        Ok(()) => project.parsed_structs.push(decl),
+                                        Err(error) => project.diagnostics.push(error),
+                                    }
+                                }
                             }
                         }
                         project.sources.insert(path.to_owned(), text);
@@ -71,6 +80,10 @@ impl Project {
                 }
             }
         }
+
+        // Validate parsed definitions.
+        project.check_duplicate_fields();
+
         // Resolve references only after every definition folder has been scanned.
         let path = root.join(DISPATCH_FILE);
         if let Some(text) = project.read(&path) {
@@ -119,12 +132,71 @@ impl Project {
         }
         Ok(())
     }
+
+    fn check_duplicate_fields(&mut self) {
+        use std::collections::{HashMap, hash_map::Entry};
+
+        for decl in &self.parsed_structs {
+            let mut seen = HashMap::new();
+
+            for field in &decl.fields {
+                let name = &field.name;
+                match seen.entry(name.value.as_str()) {
+                    Entry::Vacant(slot) => {
+                        slot.insert(&name.span);
+                    }
+                    Entry::Occupied(occupied_entry) => {
+                        self.diagnostics.push(Diagnostic::DuplicateField {
+                            original: (*occupied_entry.get()).clone(),
+                            duplicate: name.clone(),
+                        })
+                    }
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn duplicate_fields_are_local_to_each_struct() {
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+
+        for dir in [SYSTEMS_DIR, COMPONENTS_DIR, STRUCTS_DIR] {
+            fs::create_dir_all(root.join(dir)).unwrap();
+        }
+
+        fs::write(root.join(DISPATCH_FILE), "[]").unwrap();
+
+        fs::write(
+            root.join(STRUCTS_DIR).join("math.fg"),
+            "struct A { i32 x; bool x; }; struct B { i32 x; };",
+        )
+        .unwrap();
+
+        let mut project = Project::load(&root);
+        fs::remove_dir_all(root).unwrap();
+
+        assert_eq!(project.diagnostics.len(), 1);
+
+        let mut buf = Vec::new();
+
+        project.diagnostics[0]
+            .write(&mut project.sources, &mut buf, false)
+            .unwrap();
+
+        let output = String::from_utf8(buf).unwrap();
+
+        println!("{output}");
+
+        assert!(output.contains("E005"));
+        assert!(output.contains("First declared here"));
+        assert!(output.contains("math.fg:1:24"));
+    }
 
     #[test]
     fn highlights_missing_semicolon() {
@@ -269,5 +341,15 @@ mod tests {
                 .get(DefinitionKind::Struct, "Vec2")
                 .is_some()
         );
+
+        assert_eq!(project.parsed_structs.len(), 1);
+
+        let s = &project.parsed_structs[0];
+
+        assert_eq!(s.name.value, "Vec2");
+        assert_eq!(s.fields.len(), 2);
+        assert_eq!(s.fields[0].ty.value, "i32");
+        assert_eq!(s.fields[0].name.value, "x");
+        assert_eq!(s.fields[1].name.value, "y");
     }
 }

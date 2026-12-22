@@ -19,6 +19,11 @@ pub enum Diagnostic {
     },
     /// E003 marks a dispatch entry with no registered system.
     UnknownSystem(Spanned<String>),
+    /// E005 duplicate fields in a struct.
+    DuplicateField {
+        original: Span,
+        duplicate: Spanned<String>,
+    },
     /// E009 reports invalid DSL syntax.
     InvalidSyntax { span: Span, message: String },
     /// E010 reports a traversal, file read, or JSON error at a path.
@@ -106,6 +111,25 @@ impl Diagnostic {
                     .write(sources, out)
             }
             Diagnostic::SourceError { path, message } => todo!(),
+            Diagnostic::DuplicateField {
+                original,
+                duplicate,
+            } => Report::build(ReportKind::Error, duplicate.span.clone())
+                .with_config(config)
+                .with_code("E005")
+                .with_message(format!("Duplicate field `{}`", duplicate.value))
+                .with_label(
+                    Label::new(original.clone())
+                        .with_color(Color::Blue)
+                        .with_message("First declared here"),
+                )
+                .with_label(
+                    Label::new(duplicate.span.clone())
+                        .with_color(Color::Red)
+                        .with_message("Repeated in this struct"),
+                )
+                .finish()
+                .write(sources, out),
         }
     }
 }

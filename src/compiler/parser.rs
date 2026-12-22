@@ -3,7 +3,7 @@
 
 use chumsky::prelude::*;
 
-use super::{Definition, DefinitionKind, Spanned};
+use super::{DefinitionKind, Spanned};
 use std::path::Path;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -18,19 +18,23 @@ pub struct ParsedField {
     pub name: Spanned<String>,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub enum ParsedDefinition {
+    Struct(ParsedStruct),
+}
+
 /// Placeholder until the DSL syntax is defined. Return spans over names only.
 /// The stub yields no declarations, so every dispatch name is currently unresolved.
 pub fn parse<'a>(
     kind: DefinitionKind,
     path: &'a Path,
     text: &'a str,
-) -> Result<Vec<Definition>, Vec<Rich<'a, char>>> {
+) -> Result<Vec<ParsedDefinition>, Vec<Rich<'a, char>>> {
     match kind {
         DefinitionKind::System => Ok(vec![]),
         DefinitionKind::Component => Ok(vec![]),
-        DefinitionKind::Struct => {
-            parse_structs(path, text).map(|decls| decls.into_iter().map(|decl| decl.name).collect())
-        }
+        DefinitionKind::Struct => parse_structs(path, text)
+            .map(|decls| decls.into_iter().map(ParsedDefinition::Struct).collect()),
     }
 }
 
