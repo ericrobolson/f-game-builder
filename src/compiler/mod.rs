@@ -84,6 +84,9 @@ impl Project {
         // Validate parsed definitions.
         project.check_duplicate_fields();
 
+        // Type resolution
+        project.check_type_resolution();
+
         // Resolve references only after every definition folder has been scanned.
         let path = root.join(DISPATCH_FILE);
         if let Some(text) = project.read(&path) {
@@ -133,6 +136,17 @@ impl Project {
         Ok(())
     }
 
+    fn check_type_resolution(&mut self) {
+        for decl in &self.parsed_structs {
+            for field in &decl.fields {
+                if self.registry.resolve_type(&field.ty.value).is_none() {
+                    self.diagnostics
+                        .push(Diagnostic::UnknownType(field.ty.clone()))
+                }
+            }
+        }
+    }
+
     fn check_duplicate_fields(&mut self) {
         use std::collections::{HashMap, hash_map::Entry};
 
@@ -161,6 +175,46 @@ impl Project {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn checks_field_types_across_files() {
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+
+        for dir in [SYSTEMS_DIR, COMPONENTS_DIR, STRUCTS_DIR] {
+            fs::create_dir_all(root.join(dir)).unwrap();
+        }
+
+        fs::write(root.join(DISPATCH_FILE), "[]").unwrap();
+
+        let dir = root.join(STRUCTS_DIR);
+
+        fs::write(
+            dir.join("transform.fg"),
+            "struct Transform { Vec2 pos; FakeType scale; };",
+        )
+        .unwrap();
+
+        fs::write(dir.join("vec2.fg"), "struct Vec2 { i32 x; i64 y; };").unwrap();
+
+        let mut project = Project::load(&root);
+        fs::remove_dir_all(root).unwrap();
+
+        assert_eq!(project.diagnostics.len(), 1);
+
+        let mut buf = Vec::new();
+
+        project.diagnostics[0]
+            .write(&mut project.sources, &mut buf, false)
+            .unwrap();
+
+        let output = String::from_utf8(buf).unwrap();
+
+        println!("{output}");
+
+        assert!(output.contains("E004"));
+        assert!(output.contains("Unknown type `FakeType`"));
+        assert!(output.contains("transform.fg:1:30"));
+    }
 
     #[test]
     fn duplicate_fields_are_local_to_each_struct() {

@@ -9,7 +9,6 @@ use std::collections::HashMap;
 #[derive(Clone, PartialEq, Debug)]
 pub enum PrimitiveType {
     Struct(StructId),
-    List,
     I64,
     I32,
     I8,

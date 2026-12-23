@@ -19,6 +19,8 @@ pub enum Diagnostic {
     },
     /// E003 marks a dispatch entry with no registered system.
     UnknownSystem(Spanned<String>),
+    /// E004 reports an unresolved type reference.
+    UnknownType(Spanned<String>),
     /// E005 duplicate fields in a struct.
     DuplicateField {
         original: Span,
@@ -90,13 +92,6 @@ impl Diagnostic {
                     .finish()
                     .write(sources, out)
             }
-            Diagnostic::DuplicateDefinition {
-                kind,
-                name,
-                original,
-                duplicate,
-            } => todo!(),
-            Diagnostic::UnknownSystem(spanned) => todo!(),
             Diagnostic::InvalidSyntax { span, message } => {
                 Report::build(ReportKind::Error, span.clone())
                     .with_config(config)
@@ -110,7 +105,6 @@ impl Diagnostic {
                     .finish()
                     .write(sources, out)
             }
-            Diagnostic::SourceError { path, message } => todo!(),
             Diagnostic::DuplicateField {
                 original,
                 duplicate,
@@ -127,6 +121,17 @@ impl Diagnostic {
                     Label::new(duplicate.span.clone())
                         .with_color(Color::Red)
                         .with_message("Repeated in this struct"),
+                )
+                .finish()
+                .write(sources, out),
+            Diagnostic::UnknownType(ty) => Report::build(ReportKind::Error, ty.span.clone())
+                .with_config(config)
+                .with_code("E004")
+                .with_message(format!("Unknown type `{}`", ty.value))
+                .with_label(
+                    Label::new(ty.span.clone())
+                        .with_color(Color::Red)
+                        .with_message("Expected a built-in type or a declared struct"),
                 )
                 .finish()
                 .write(sources, out),

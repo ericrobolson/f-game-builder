@@ -1,7 +1,7 @@
 //! Index declarations by the same typed IDs used by the ECS.
 
 use super::{Diagnostic, Spanned};
-use crate::dsl::{ComponentId, StructId, SystemId};
+use crate::dsl::{self, ComponentId, PrimitiveType, StructId, SystemId};
 use std::collections::{HashMap, hash_map::Entry};
 
 /// Each kind has its own namespace, so a system and component may share a name.
@@ -64,6 +64,26 @@ impl Registry {
             DefinitionKind::Component => insert(&mut self.components, kind, definition),
             DefinitionKind::Struct => insert(&mut self.structs, kind, definition),
         }
+    }
+
+    pub fn resolve_type(&self, name: &str) -> Option<dsl::PrimitiveType> {
+        use dsl::PrimitiveType::*;
+        let ty = match name {
+            "i8" => I8,
+            "i32" => I32,
+            "i64" => I64,
+            "u8" => U8,
+            "u32" => U32,
+            "u64" => U64,
+            "bool" => Bool,
+            "string" => String,
+            _ => {
+                let id = StructId::from(name);
+                self.structs.get(&id)?;
+                Struct(id)
+            }
+        };
+        Some(ty)
     }
 }
 
