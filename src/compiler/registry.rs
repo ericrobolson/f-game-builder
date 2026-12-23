@@ -1,7 +1,7 @@
 //! Index declarations by the same typed IDs used by the ECS.
 
 use super::{Diagnostic, Spanned};
-use crate::dsl::{self, ComponentId, PrimitiveType, StructId, SystemId};
+use crate::dsl::{ComponentId, PrimitiveType, StructId, SystemId};
 use std::collections::{HashMap, hash_map::Entry};
 
 /// Each kind has its own namespace, so a system and component may share a name.
@@ -66,8 +66,12 @@ impl Registry {
         }
     }
 
-    pub fn resolve_type(&self, name: &str) -> Option<dsl::PrimitiveType> {
-        use dsl::PrimitiveType::*;
+    /// Resolve a field type after registration so structs may reference later files.
+    ///
+    /// Built-in names take precedence over structs with the same spelling.
+    /// Returns `None` for unknown names so the caller can report the field's span.
+    pub fn resolve_type(&self, name: &str) -> Option<PrimitiveType> {
+        use PrimitiveType::*;
         let ty = match name {
             "i8" => I8,
             "i32" => I32,
@@ -78,6 +82,7 @@ impl Registry {
             "bool" => Bool,
             "string" => String,
             _ => {
+                // Any name hashes to an ID. Only a registered struct makes it a type.
                 let id = StructId::from(name);
                 self.structs.get(&id)?;
                 Struct(id)
@@ -91,6 +96,64 @@ impl Registry {
 mod tests {
     use super::*;
     use crate::compiler::Sources;
+
+    fn definition(name: &str) -> Definition {
+        Definition {
+            value: name.into(),
+            span: ("types.fg".into(), 0..name.len()),
+        }
+    }
+
+    #[test]
+    fn resolve_type_maps_each_builtin_without_registration() {
+        use PrimitiveType::*;
+        let registry = Registry::default();
+        for (name, expected) in [
+            ("i8", I8),
+            ("i32", I32),
+            ("i64", I64),
+            ("u8", U8),
+            ("u32", U32),
+            ("u64", U64),
+            ("bool", Bool),
+            ("string", String),
+        ] {
+            assert_eq!(registry.resolve_type(name), Some(expected), "{name}");
+        }
+    }
+
+    #[test]
+    fn resolve_type_returns_the_registered_struct_id() {
+        let mut registry = Registry::default();
+        assert_eq!(registry.resolve_type("Vec2"), None);
+        registry
+            .register(DefinitionKind::Struct, definition("Vec2"))
+            .unwrap();
+
+        assert_eq!(
+            registry.resolve_type("Vec2"),
+            Some(PrimitiveType::Struct(StructId::from("Vec2")))
+        );
+        assert_eq!(registry.resolve_type("vec2"), None);
+    }
+
+    #[test]
+    fn resolve_type_ignores_systems_and_components() {
+        let mut registry = Registry::default();
+        for kind in [DefinitionKind::System, DefinitionKind::Component] {
+            registry.register(kind, definition("Move")).unwrap();
+            assert_eq!(registry.resolve_type("Move"), None, "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn resolve_type_prefers_builtins_over_same_named_structs() {
+        let mut registry = Registry::default();
+        registry
+            .register(DefinitionKind::Struct, definition("bool"))
+            .unwrap();
+        assert_eq!(registry.resolve_type("bool"), Some(PrimitiveType::Bool));
+    }
 
     #[test]
     fn names_are_scoped_by_kind_and_duplicates_keep_the_first_location() {
