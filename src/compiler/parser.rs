@@ -23,8 +23,26 @@ pub enum ParsedDefinition {
     Struct(ParsedStruct),
 }
 
-/// Placeholder until the DSL syntax is defined. Return spans over names only.
-/// The stub yields no declarations, so every dispatch name is currently unresolved.
+/// Decode names for lookup while retaining byte ranges in the original JSON.
+pub fn parse_dispatch(path: &Path, text: &str) -> serde_json::Result<Vec<Spanned<String>>> {
+    let entries: Vec<&serde_json::value::RawValue> = serde_json::from_str(text)?;
+    entries
+        .into_iter()
+        .map(|entry| {
+            let raw = entry.get();
+            let value: String = serde_json::from_str(raw)?;
+            // RawValue borrows this exact occurrence from text. Exclude the surrounding
+            // quotes but keep escapes so repeated and multibyte names highlight correctly.
+            let start = raw.as_ptr() as usize - text.as_ptr() as usize;
+            Ok(Spanned {
+                value,
+                span: (path.to_owned(), start + 1..start + raw.len() - 1),
+            })
+        })
+        .collect()
+}
+
+/// Parse declarations for registration. System and component grammars are pending.
 pub fn parse<'a>(
     kind: DefinitionKind,
     path: &'a Path,
@@ -96,6 +114,33 @@ fn struct_decl<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dispatch_uses_decoded_names_and_original_byte_ranges() {
+        let path = Path::new("dispatch.json");
+        let entries = parse_dispatch(path, r#"["M\u006fve","é","é","\u0041"]"#).unwrap();
+        let names: Vec<_> = entries
+            .iter()
+            .map(|entry| {
+                assert_eq!(entry.span.0, path);
+                (entry.value.as_str(), entry.span.1.clone())
+            })
+            .collect();
+        assert_eq!(
+            names,
+            [("Move", 2..11), ("é", 14..16), ("é", 19..21), ("A", 24..30)]
+        );
+    }
+
+    #[test]
+    fn malformed_dispatch_is_rejected() {
+        for text in ["{}", "[1]", "[", "null"] {
+            assert!(
+                parse_dispatch(Path::new("dispatch.json"), text).is_err(),
+                "{text}"
+            );
+        }
+    }
 
     #[test]
     fn parses_multiple_structs() {
