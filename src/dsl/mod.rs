@@ -1,13 +1,15 @@
+mod component;
 mod struct_;
 mod system;
 
+pub use component::*;
 pub use struct_::*;
 pub use system::*;
 
 use std::collections::HashMap;
 
 #[derive(Clone, PartialEq, Debug)]
-pub enum PrimitiveType {
+pub enum FieldType {
     Struct(StructId),
     I64,
     I32,
@@ -20,9 +22,7 @@ pub enum PrimitiveType {
     EntityId,
 }
 
-/// A data structure that can be attached to an entity.
-pub struct Component;
-
+id_type!(PropertyId);
 id_type!(ComponentId);
 id_type!(EntityId);
 

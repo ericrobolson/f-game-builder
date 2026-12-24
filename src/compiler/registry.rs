@@ -1,7 +1,7 @@
 //! Index declarations by the same typed IDs used by the ECS.
 
 use super::{Diagnostic, Spanned};
-use crate::dsl::{ComponentId, PrimitiveType, StructId, SystemId};
+use crate::dsl::{ComponentId, FieldType, StructId, SystemId};
 use std::collections::{HashMap, hash_map::Entry};
 
 /// Each kind has its own namespace, so a system and component may share a name.
@@ -70,8 +70,8 @@ impl Registry {
     ///
     /// Built-in names take precedence over structs with the same spelling.
     /// Returns `None` for unknown names so the caller can report the field's span.
-    pub fn resolve_type(&self, name: &str) -> Option<PrimitiveType> {
-        use PrimitiveType::*;
+    pub fn resolve_type(&self, name: &str) -> Option<FieldType> {
+        use FieldType::*;
         let ty = match name {
             "i8" => I8,
             "i32" => I32,
@@ -107,7 +107,7 @@ mod tests {
 
     #[test]
     fn resolve_type_maps_each_builtin_without_registration() {
-        use PrimitiveType::*;
+        use FieldType::*;
         let registry = Registry::default();
         for (name, expected) in [
             ("i8", I8),
@@ -134,7 +134,7 @@ mod tests {
 
         assert_eq!(
             registry.resolve_type("Vec2"),
-            Some(PrimitiveType::Struct(StructId::from("Vec2")))
+            Some(FieldType::Struct(StructId::from("Vec2")))
         );
         assert_eq!(registry.resolve_type("vec2"), None);
     }
@@ -154,7 +154,7 @@ mod tests {
         registry
             .register(DefinitionKind::Struct, definition("bool"))
             .unwrap();
-        assert_eq!(registry.resolve_type("bool"), Some(PrimitiveType::Bool));
+        assert_eq!(registry.resolve_type("bool"), Some(FieldType::Bool));
     }
 
     #[test]

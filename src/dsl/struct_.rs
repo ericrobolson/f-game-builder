@@ -2,7 +2,6 @@ use super::*;
 use std::collections::HashMap;
 
 id_type!(StructId);
-id_type!(PropertyId);
 
 /// Represents a struct definition.
 #[derive(Clone, PartialEq, Debug)]
@@ -10,7 +9,7 @@ pub struct Struct {
     /// The id of the struct
     id: StructId,
     /// The fields of the struct
-    fields: HashMap<PropertyId, PrimitiveType>,
+    fields: HashMap<PropertyId, FieldType>,
 }
 impl Struct {
     /// Creates a new struct.
@@ -27,12 +26,12 @@ impl Struct {
     }
 
     /// The fields of the struct.
-    pub fn fields(&self) -> &HashMap<PropertyId, PrimitiveType> {
+    pub fn fields(&self) -> &HashMap<PropertyId, FieldType> {
         &self.fields
     }
 
     /// Adds a field to the struct
-    pub fn add_field(&mut self, name: &str, ty: PrimitiveType) -> Result<(), String> {
+    pub fn add_field(&mut self, name: &str, ty: FieldType) -> Result<(), String> {
         match self.fields.insert(name.into(), ty) {
             Some(_) => todo!("Had a existing name, need to figure out better error handling"),
             None => Ok(()),

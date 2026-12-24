@@ -1,5 +1,5 @@
 use super::*;
-use crate::dsl::PrimitiveType;
+use crate::dsl::FieldType;
 use std::collections::{HashMap, HashSet};
 
 type Graph<'a> = HashMap<&'a str, Vec<&'a Spanned<String>>>;
@@ -25,7 +25,7 @@ fn struct_dependencies<'a>(ctx: &ValidationContext<'a>) -> Graph<'a> {
     for decl in ctx.structs {
         let mut edges = vec![];
         for field in &decl.fields {
-            if let Some(PrimitiveType::Struct(_)) = ctx.registry.resolve_type(&field.ty.value) {
+            if let Some(FieldType::Struct(_)) = ctx.registry.resolve_type(&field.ty.value) {
                 edges.push(&field.ty)
             }
         }
