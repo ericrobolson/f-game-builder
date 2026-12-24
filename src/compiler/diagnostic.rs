@@ -21,7 +21,7 @@ pub enum Diagnostic {
     UnknownSystem(Spanned<String>),
     /// E004 reports an unresolved type reference.
     UnknownType(Spanned<String>),
-    /// E005 duplicate fields in a struct.
+    /// E005 duplicate fields in a struct or component.
     DuplicateField {
         original: Span,
         duplicate: Spanned<String>,
@@ -41,6 +41,13 @@ pub enum Diagnostic {
         path: PathBuf,
         /// Underlying error with any available line and column information.
         message: String,
+    },
+    /// E011 reports a component used as a field type.
+    ComponentAsFieldType {
+        /// The invalid field type reference.
+        reference: Spanned<String>,
+        /// Where the component was originally declared.
+        declaration: Span,
     },
 }
 
@@ -127,7 +134,7 @@ impl Diagnostic {
                 .with_label(
                     Label::new(duplicate.span.clone())
                         .with_color(Color::Red)
-                        .with_message("Repeated in this struct"),
+                        .with_message("Repeated in this declaration"),
                 )
                 .finish()
                 .write(sources, out),
@@ -167,6 +174,29 @@ impl Diagnostic {
                     .finish()
                     .write(sources, out)
             }
+            Diagnostic::ComponentAsFieldType {
+                reference,
+                declaration,
+            } => Report::build(ReportKind::Error, reference.span.clone())
+                .with_config(config)
+                .with_code("E011")
+                .with_message(format!(
+                    "Component `{}` cannot be used as a field type",
+                    reference.value
+                ))
+                .with_label(
+                    Label::new(reference.span.clone())
+                        .with_color(Color::Red)
+                        .with_message("Components cannot be embedded as fields"),
+                )
+                .with_label(
+                    Label::new(declaration.clone())
+                        .with_color(Color::Blue)
+                        .with_message("Component declared here"),
+                )
+                .with_help("Use a struct for shared data or EntityId to reference another entity.")
+                .finish()
+                .write(sources, out),
         }
     }
 }

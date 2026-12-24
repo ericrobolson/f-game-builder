@@ -3,7 +3,11 @@ use super::*;
 
 /// Load an isolated project, then remove the files before rendering diagnostics.
 /// This also checks that source snapshots survive changes on disk.
-fn load(structs: &[(&str, &str)], dispatch: &str) -> Project {
+fn load_with_components(
+    structs: &[(&str, &str)],
+    components: &[(&str, &str)],
+    dispatch: &str,
+) -> Project {
     let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
     for dir in [SYSTEMS_DIR, COMPONENTS_DIR, STRUCTS_DIR] {
         fs::create_dir_all(root.join(dir)).unwrap();
@@ -11,10 +15,17 @@ fn load(structs: &[(&str, &str)], dispatch: &str) -> Project {
     for (name, text) in structs {
         fs::write(root.join(STRUCTS_DIR).join(name), text).unwrap();
     }
+    for (name, text) in components {
+        fs::write(root.join(COMPONENTS_DIR).join(name), text).unwrap();
+    }
     fs::write(root.join(DISPATCH_FILE), dispatch).unwrap();
     let project = Project::load(&root);
     fs::remove_dir_all(root).unwrap();
     project
+}
+
+fn load(structs: &[(&str, &str)], dispatch: &str) -> Project {
+    load_with_components(structs, &[], dispatch)
 }
 
 fn assert_reports(mut project: Project, expected: &[&[&str]]) {
@@ -35,6 +46,179 @@ fn assert_reports(mut project: Project, expected: &[&[&str]]) {
             );
         }
     }
+}
+
+#[test]
+fn rejects_unknown_component_field_types() {
+    let project = load_with_components(
+        &[],
+        &[("health.fg", "component Health { Missing value; };")],
+        "[]",
+    );
+
+    assert_reports(project, &[&["E004", "Unknown type `Missing`", "health.fg"]]);
+}
+
+#[test]
+fn rejects_components_inside_structs() {
+    let project = load_with_components(
+        &[("player.fg", "struct Player { Health health; };")],
+        &[("health.fg", "component Health { i32 value; };")],
+        "[]",
+    );
+
+    assert_reports(
+        project,
+        &[&[
+            "E011",
+            "Component `Health` cannot be used as a field type",
+            "player.fg",
+            "health.fg",
+            "EntityId",
+        ]],
+    );
+}
+
+#[test]
+fn rejects_component_methods() {
+    let project = load_with_components(
+        &[],
+        &[(
+            "health.fg",
+            r#"
+            component Health {
+                i32 value;
+                i32 heal();
+            };
+            "#,
+        )],
+        "[]",
+    );
+
+    assert_reports(project, &[&["E009", "Syntax error", "health.fg"]]);
+}
+
+#[test]
+fn rejects_struct_methods() {
+    let project = load_with_components(
+        &[(
+            "health.fg",
+            r#"
+            struct Health {
+                i32 value;
+                i32 heal();
+            };
+            "#,
+        )],
+        &[],
+        "[]",
+    );
+
+    assert_reports(project, &[&["E009", "Syntax error", "health.fg"]]);
+}
+
+#[test]
+fn duplicate_fields_are_local_to_each_component() {
+    let project = load_with_components(
+        &[],
+        &[(
+            "components.fg",
+            r#"
+            component Health {
+                i32 value;
+                bool value;
+            };
+
+            component Mana {
+                i32 value;
+            };
+            "#,
+        )],
+        "[]",
+    );
+
+    assert_reports(
+        project,
+        &[&[
+            "E005",
+            "Duplicate field `value`",
+            "First declared here",
+            "Repeated in this declaration",
+            "components.fg",
+        ]],
+    );
+}
+
+#[test]
+fn rejects_duplicate_component_declarations() {
+    let project = load_with_components(
+        &[],
+        &[
+            ("a.fg", "component Health { i32 value; };"),
+            ("b.fg", "component Health { i32 current; };"),
+        ],
+        "[]",
+    );
+
+    assert_reports(
+        project,
+        &[&[
+            "E001",
+            "Duplicate component `Health`",
+            "First defined here",
+            "Duplicate definition",
+            "a.fg",
+            "b.fg",
+        ]],
+    );
+}
+
+#[test]
+fn rejects_nested_components() {
+    let project = load_with_components(
+        &[],
+        &[(
+            "components.fg",
+            "component Health { i32 value; }; component Player { Health health; };",
+        )],
+        "[]",
+    );
+
+    assert_reports(
+        project,
+        &[&[
+            "E011",
+            "Component `Health` cannot be used as a field type",
+            "components.fg",
+            "EntityId",
+        ]],
+    );
+}
+
+#[test]
+fn project_loads_component_from_fg_file() {
+    let project = load_with_components(
+        &[("vec2.fg", "struct Vec2 { i32 x; i32 y; };")],
+        &[(
+            "transform.fg",
+            r#"
+            component Transform {
+                Vec2 position;
+                i32 rotation;
+                EntityId parent;
+            };
+            "#,
+        )],
+        "[]",
+    );
+
+    assert!(project.diagnostics.is_empty());
+    assert!(
+        project
+            .registry
+            .get(DefinitionKind::Component, "Transform")
+            .is_some()
+    );
 }
 
 #[test]

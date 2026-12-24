@@ -17,6 +17,7 @@ pub enum PrimitiveType {
     U64,
     Bool,
     String,
+    EntityId,
 }
 
 /// A data structure that can be attached to an entity.

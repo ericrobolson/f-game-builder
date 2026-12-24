@@ -4,9 +4,9 @@ use std::collections::{HashMap, hash_map::Entry};
 pub fn validate(ctx: &ValidationContext) -> Vec<Diagnostic> {
     let mut diagnostics = vec![];
 
-    for decl in ctx.structs {
+    for fields in ctx.field_groups() {
         let mut seen = HashMap::new();
-        for field in &decl.fields {
+        for field in fields {
             let name = &field.name;
             match seen.entry(name.value.as_str()) {
                 Entry::Vacant(slot) => {

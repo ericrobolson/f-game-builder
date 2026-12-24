@@ -6,8 +6,9 @@ Do this mainly by hand.
 - [x] Add validation of structs referencing other structs
 - [x] Add in detecting recursive type definitions for structs
 - [x] Refactor semantic validation
+- [x] Add ability to define components
+- [ ] Add lowering of structs + components to dsl
 - [ ] Convert dispatch.json to a whitespace separated text file. Allow comments with // 
-- [ ] Add ability to define components
 - [ ] Add ability to define systems + psuedocode for what it does (use validated shit for reads/writes/name, then use psuedocode for blocking out execution)
 - [ ] Add validation of reads/writes on components + systems
 - [ ] Add LSP/syntax highlighting/go to source

@@ -13,6 +13,12 @@ pub struct ParsedStruct {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+pub struct ParsedComponent {
+    pub name: Spanned<String>,
+    pub fields: Vec<ParsedField>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct ParsedField {
     pub ty: Spanned<String>,
     pub name: Spanned<String>,
@@ -21,6 +27,7 @@ pub struct ParsedField {
 #[derive(Debug, Clone, PartialEq)]
 pub enum ParsedDefinition {
     Struct(ParsedStruct),
+    Component(ParsedComponent),
 }
 
 /// Decode names for lookup while retaining byte ranges in the original JSON.
@@ -50,7 +57,8 @@ pub fn parse<'a>(
 ) -> Result<Vec<ParsedDefinition>, Vec<Rich<'a, char>>> {
     match kind {
         DefinitionKind::System => Ok(vec![]),
-        DefinitionKind::Component => Ok(vec![]),
+        DefinitionKind::Component => parse_components(path, text)
+            .map(|decls| decls.into_iter().map(ParsedDefinition::Component).collect()),
         DefinitionKind::Struct => parse_structs(path, text)
             .map(|decls| decls.into_iter().map(ParsedDefinition::Struct).collect()),
     }
@@ -61,6 +69,19 @@ fn parse_structs<'a>(
     text: &'a str,
 ) -> Result<Vec<ParsedStruct>, Vec<Rich<'a, char>>> {
     struct_decl(path)
+        .repeated()
+        .collect::<Vec<_>>()
+        .padded()
+        .then_ignore(end())
+        .parse(text)
+        .into_result()
+}
+
+fn parse_components<'a>(
+    path: &'a Path,
+    text: &'a str,
+) -> Result<Vec<ParsedComponent>, Vec<Rich<'a, char>>> {
+    component_decl(path)
         .repeated()
         .collect::<Vec<_>>()
         .padded()
@@ -91,7 +112,7 @@ fn field<'a>(
         .map(|(ty, name)| ParsedField { ty, name })
 }
 
-fn struct_body<'a>(
+fn record_body<'a>(
     path: &'a Path,
 ) -> impl Parser<'a, &'a str, Vec<ParsedField>, extra::Err<Rich<'a, char>>> + Clone {
     field(path)
@@ -106,14 +127,56 @@ fn struct_decl<'a>(
     text::ascii::keyword("struct")
         .padded()
         .ignore_then(identifier(path))
-        .then(struct_body(path))
+        .then(record_body(path))
         .then_ignore(just(";").padded())
         .map(|(name, fields)| ParsedStruct { name, fields })
+}
+
+fn component_decl<'a>(
+    path: &'a Path,
+) -> impl Parser<'a, &'a str, ParsedComponent, extra::Err<Rich<'a, char>>> + Clone {
+    text::ascii::keyword("component")
+        .padded()
+        .ignore_then(identifier(path))
+        .then(record_body(path))
+        .then_ignore(just(";").padded())
+        .map(|(name, fields)| ParsedComponent { name, fields })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_multiple_components() {
+        let path = Path::new("components.fg");
+
+        let components =
+            parse_components(path, "component Dead {}; component Health { i32 value; };").unwrap();
+
+        assert_eq!(components.len(), 2);
+        assert_eq!(components[0].name.value, "Dead");
+        assert!(components[0].fields.is_empty());
+        assert_eq!(components[1].name.value, "Health");
+        assert_eq!(components[1].fields.len(), 1);
+    }
+
+    #[test]
+    fn parses_component_decl() {
+        let path = Path::new("transform.fg");
+
+        let decl = component_decl(path)
+            .parse("component Transform { Vec2 position; i32 rotation; EntityId parent; };")
+            .into_result()
+            .unwrap();
+
+        assert_eq!(decl.name.value, "Transform");
+        assert_eq!(decl.name.span.1, 10..19);
+        assert_eq!(decl.fields.len(), 3);
+        assert_eq!(decl.fields[0].ty.value, "Vec2");
+        assert_eq!(decl.fields[1].ty.value, "i32");
+        assert_eq!(decl.fields[2].ty.value, "EntityId");
+    }
 
     #[test]
     fn dispatch_uses_decoded_names_and_original_byte_ranges() {
@@ -174,10 +237,10 @@ mod tests {
     }
 
     #[test]
-    fn parses_struct_body() {
+    fn parses_record_body() {
         let path = Path::new("vec2.fg");
 
-        let fields = struct_body(path)
+        let fields = record_body(path)
             .parse("{ i32 x; i32 y; }")
             .into_result()
             .unwrap();
@@ -191,16 +254,16 @@ mod tests {
     fn parses_empty_struct_body() {
         let path = Path::new("vec2.fg");
 
-        let fields = struct_body(path).parse("{}").into_result().unwrap();
+        let fields = record_body(path).parse("{}").into_result().unwrap();
 
         assert!(fields.is_empty());
     }
 
     #[test]
-    fn struct_body_requires_closing_brace() {
+    fn record_body_requires_closing_brace() {
         let path = Path::new("vec2.fg");
 
-        assert!(struct_body(path).parse("{ i32 x;").has_errors());
+        assert!(record_body(path).parse("{ i32 x;").has_errors());
     }
 
     #[test]

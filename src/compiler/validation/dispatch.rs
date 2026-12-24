@@ -45,6 +45,7 @@ mod tests {
         .unwrap();
         let errors = validate(&ValidationContext {
             registry: &registry,
+            components: &[],
             structs: &[],
             dispatch: &dispatch,
         });

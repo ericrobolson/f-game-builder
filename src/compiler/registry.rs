@@ -81,6 +81,7 @@ impl Registry {
             "u64" => U64,
             "bool" => Bool,
             "string" => String,
+            "EntityId" => EntityId,
             _ => {
                 // Any name hashes to an ID. Only a registered struct makes it a type.
                 let id = StructId::from(name);
@@ -117,6 +118,7 @@ mod tests {
             ("u64", U64),
             ("bool", Bool),
             ("string", String),
+            ("EntityId", EntityId),
         ] {
             assert_eq!(registry.resolve_type(name), Some(expected), "{name}");
         }

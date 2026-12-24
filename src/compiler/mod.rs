@@ -12,7 +12,9 @@ pub use parser::{ParsedField, ParsedStruct};
 pub use registry::{Definition, DefinitionKind, Registry};
 pub use source::{Sources, Span, Spanned};
 
-use crate::{COMPONENTS_DIR, DISPATCH_FILE, STRUCTS_DIR, SYSTEMS_DIR};
+use crate::{
+    COMPONENTS_DIR, DISPATCH_FILE, STRUCTS_DIR, SYSTEMS_DIR, compiler::parser::ParsedComponent,
+};
 use std::{fs, path::Path};
 use walkdir::WalkDir;
 
@@ -27,6 +29,8 @@ pub struct Project {
     pub diagnostics: Vec<Diagnostic>,
     /// Successfully registered structs awaiting semantic validation.
     pub parsed_structs: Vec<ParsedStruct>,
+    /// Successfully registered components awaiting semantic valdiation.
+    pub parsed_components: Vec<ParsedComponent>,
     /// System names in dispatch order, including repeated invocations.
     pub dispatch: Vec<Spanned<String>>,
 }
@@ -72,10 +76,19 @@ impl Project {
         match parser::parse(kind, path, &text) {
             Ok(definitions) => {
                 for definition in definitions {
-                    let ParsedDefinition::Struct(decl) = definition;
-                    match self.registry.register(kind, decl.name.clone()) {
-                        Ok(()) => self.parsed_structs.push(decl),
-                        Err(error) => self.diagnostics.push(error),
+                    match definition {
+                        ParsedDefinition::Struct(decl) => {
+                            match self.registry.register(kind, decl.name.clone()) {
+                                Ok(()) => self.parsed_structs.push(decl),
+                                Err(error) => self.diagnostics.push(error),
+                            }
+                        }
+                        ParsedDefinition::Component(decl) => {
+                            match self.registry.register(kind, decl.name.clone()) {
+                                Ok(()) => self.parsed_components.push(decl),
+                                Err(error) => self.diagnostics.push(error),
+                            }
+                        }
                     }
                 }
             }
@@ -119,6 +132,7 @@ impl Project {
     fn validation_context(&self) -> validation::ValidationContext<'_> {
         validation::ValidationContext {
             registry: &self.registry,
+            components: &self.parsed_components,
             structs: &self.parsed_structs,
             dispatch: &self.dispatch,
         }

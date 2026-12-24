@@ -9,6 +9,17 @@ pub struct ValidationContext<'a> {
     pub dispatch: &'a [Spanned<String>],
     pub registry: &'a Registry,
     pub structs: &'a [ParsedStruct],
+    pub components: &'a [ParsedComponent],
+}
+
+impl ValidationContext<'_> {
+    /// Returns the field groups of each component + struct
+    pub fn field_groups(&self) -> impl Iterator<Item = &[ParsedField]> {
+        self.structs
+            .iter()
+            .map(|decl| decl.fields.as_slice())
+            .chain(self.components.iter().map(|decl| decl.fields.as_slice()))
+    }
 }
 
 pub fn validate(ctx: &ValidationContext) -> Vec<Diagnostic> {
@@ -28,9 +39,16 @@ fn struct_fixture(text: &str) -> Project {
     let mut project = Project::default();
     let kind = DefinitionKind::Struct;
     for def in parser::parse(kind, Path::new("test.fg"), text).unwrap() {
-        let ParsedDefinition::Struct(decl) = def;
-        project.registry.register(kind, decl.name.clone()).unwrap();
-        project.parsed_structs.push(decl);
+        match def {
+            ParsedDefinition::Struct(decl) => {
+                project.registry.register(kind, decl.name.clone()).unwrap();
+                project.parsed_structs.push(decl);
+            }
+            ParsedDefinition::Component(decl) => {
+                project.registry.register(kind, decl.name.clone()).unwrap();
+                project.parsed_components.push(decl);
+            }
+        }
     }
     project
 }
