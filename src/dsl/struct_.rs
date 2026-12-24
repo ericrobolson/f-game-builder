@@ -7,9 +7,9 @@ id_type!(StructId);
 #[derive(Clone, PartialEq, Debug)]
 pub struct Struct {
     /// The id of the struct
-    id: StructId,
+    pub id: StructId,
     /// The fields of the struct
-    fields: HashMap<PropertyId, FieldType>,
+    pub fields: HashMap<PropertyId, FieldType>,
 }
 impl Struct {
     /// Creates a new struct.
@@ -17,24 +17,6 @@ impl Struct {
         Self {
             id: name.into(),
             fields: HashMap::new(),
-        }
-    }
-
-    /// The id of the struct.
-    pub fn id(&self) -> StructId {
-        self.id.clone()
-    }
-
-    /// The fields of the struct.
-    pub fn fields(&self) -> &HashMap<PropertyId, FieldType> {
-        &self.fields
-    }
-
-    /// Adds a field to the struct
-    pub fn add_field(&mut self, name: &str, ty: FieldType) -> Result<(), String> {
-        match self.fields.insert(name.into(), ty) {
-            Some(_) => todo!("Had a existing name, need to figure out better error handling"),
-            None => Ok(()),
         }
     }
 }

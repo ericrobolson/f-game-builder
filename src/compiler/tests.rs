@@ -49,6 +49,52 @@ fn assert_reports(mut project: Project, expected: &[&[&str]]) {
 }
 
 #[test]
+fn lowers_project_into_world() {
+    use crate::dsl::{ComponentId, FieldType, PropertyId, StructId};
+
+    let project = load_with_components(
+        &[("vec2.fg", "struct Vec2 { i32 x; i32 y; };")],
+        &[(
+            "transform.fg",
+            "component Transform { Vec2 position; EntityId parent; };",
+        )],
+        "[]",
+    );
+
+    let world = project.lower().unwrap();
+
+    assert_eq!(world.structs.len(), 1);
+    assert_eq!(world.components.len(), 1);
+
+    let vec2 = &world.structs[&StructId::from("Vec2")];
+    assert_eq!(vec2.fields.len(), 2);
+
+    let transform = &world.components[&ComponentId::from("Transform")];
+
+    assert_eq!(
+        transform.fields[&PropertyId::from("position")],
+        FieldType::Struct(StructId::from("Vec2")),
+    );
+
+    assert_eq!(
+        transform.fields[&PropertyId::from("parent")],
+        FieldType::EntityId,
+    );
+}
+
+#[test]
+fn refuses_to_lower_invalid_project() {
+    let project = load_with_components(
+        &[("vec2.fg", "struct Vec2 { i32 x; i32 y; };")],
+        &[("transform.fg", "component Transform { Missing position; };")],
+        "[]",
+    );
+
+    assert!(!project.diagnostics.is_empty());
+    assert!(project.lower().is_none());
+}
+
+#[test]
 fn rejects_unknown_component_field_types() {
     let project = load_with_components(
         &[],

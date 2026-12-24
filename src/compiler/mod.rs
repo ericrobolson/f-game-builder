@@ -1,6 +1,7 @@
 //! Discover project files, register declarations, then validate dispatch references.
 
 mod diagnostic;
+mod lowering;
 mod parser;
 mod registry;
 mod source;
@@ -13,7 +14,7 @@ pub use registry::{Definition, DefinitionKind, Registry};
 pub use source::{Sources, Span, Spanned};
 
 use crate::{
-    COMPONENTS_DIR, DISPATCH_FILE, STRUCTS_DIR, SYSTEMS_DIR, compiler::parser::ParsedComponent,
+    COMPONENTS_DIR, DISPATCH_FILE, STRUCTS_DIR, SYSTEMS_DIR, compiler::parser::ParsedComponent, dsl,
 };
 use std::{fs, path::Path};
 use walkdir::WalkDir;
@@ -44,6 +45,14 @@ impl Project {
         project.load_dispatch(&root.join(DISPATCH_FILE));
         project.validate();
         project
+    }
+
+    /// Lowers the project to a DSL world if it's valid.
+    pub fn lower(&self) -> Option<dsl::World> {
+        if !self.diagnostics.is_empty() {
+            return None;
+        }
+        Some(lowering::lower(self))
     }
 
     /// Scan definition folders in stable order so duplicate reports always

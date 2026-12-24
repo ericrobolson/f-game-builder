@@ -23,14 +23,20 @@ pub enum FieldType {
 }
 
 id_type!(PropertyId);
-id_type!(ComponentId);
 id_type!(EntityId);
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Dispatch(Vec<SystemId>);
 
+#[derive(Default)]
 pub struct World {
+    /// User-defined data structures.
+    pub structs: HashMap<StructId, Struct>,
+    /// Components that can be attached to entities.
+    pub components: HashMap<ComponentId, Component>,
+    /// Systems containing game behavior.
     pub systems: HashMap<SystemId, System>,
+    /// System execution order.
     pub system_dispatches: Vec<SystemId>,
 }
 impl World {
@@ -73,6 +79,7 @@ mod tests {
         let mut world = World {
             systems: HashMap::new(),
             system_dispatches: vec![],
+            ..Default::default()
         };
         assert!(world.parallelized_dispatches().is_empty());
         world.system_dispatches.push(SystemId([99; 32]));
@@ -89,6 +96,7 @@ mod tests {
                 SystemId([2; 32]),
                 SystemId([3; 32]),
             ],
+            ..Default::default()
         };
         for id in 1..=3 {
             let mut system = System {
