@@ -66,6 +66,11 @@ impl Registry {
         }
     }
 
+    /// Retrieve a registered system declaration by its compiled ID.
+    pub fn system(&self, id: &SystemId) -> Option<&Definition> {
+        self.systems.get(id)
+    }
+
     /// Resolve a field type after registration so structs may reference later files.
     ///
     /// Built-in names take precedence over structs with the same spelling.
@@ -197,5 +202,22 @@ mod tests {
                 assert!(output.contains(expected), "{output}");
             }
         }
+    }
+
+    #[test]
+    fn resolves_system_definition_by_id() {
+        let mut registry = Registry::default();
+
+        let id = SystemId::from("Movement");
+
+        assert!(registry.system(&id).is_none());
+
+        registry
+            .register(DefinitionKind::System, definition("Movement"))
+            .unwrap();
+
+        let system = registry.system(&id).unwrap();
+
+        assert_eq!(system.value, "Movement");
     }
 }

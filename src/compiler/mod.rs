@@ -10,6 +10,7 @@ mod validation;
 pub use diagnostic::Diagnostic;
 use parser::ParsedDefinition;
 pub use parser::{ParsedField, ParsedStruct};
+pub(crate) use parser::{parse_field, parse_name};
 pub use registry::{Definition, DefinitionKind, Registry};
 pub use source::{Sources, Span, Spanned};
 
@@ -67,18 +68,22 @@ impl Project {
             (COMPONENTS_DIR, DefinitionKind::Component),
             (STRUCTS_DIR, DefinitionKind::Struct),
         ] {
-            let dir = root.join(folder);
-            for entry in WalkDir::new(&dir).sort_by_file_name() {
-                match entry {
-                    Ok(file) if file.file_type().is_file() => {
-                        self.load_definition_file(kind, file.path());
-                    }
-                    Ok(_) => {}
-                    Err(error) => self.diagnostics.push(Diagnostic::SourceError {
-                        path: error.path().unwrap_or(&dir).to_owned(),
-                        message: error.to_string(),
-                    }),
+            self.load_definition_dir(&root.join(folder), kind);
+        }
+    }
+
+    /// Index a single namespace for edits without requiring all references to resolve.
+    pub(crate) fn load_definition_dir(&mut self, dir: &Path, kind: DefinitionKind) {
+        for entry in WalkDir::new(dir).sort_by_file_name() {
+            match entry {
+                Ok(file) if file.file_type().is_file() => {
+                    self.load_definition_file(kind, file.path());
                 }
+                Ok(_) => {}
+                Err(error) => self.diagnostics.push(Diagnostic::SourceError {
+                    path: error.path().unwrap_or(dir).to_owned(),
+                    message: error.to_string(),
+                }),
             }
         }
     }

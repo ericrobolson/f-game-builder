@@ -95,7 +95,7 @@ pub fn parse_dispatch(path: &Path, text: &str) -> serde_json::Result<Vec<Spanned
         .collect()
 }
 
-/// Parse declarations for registration. System and component grammars are pending.
+/// Parse declarations for registration.
 pub fn parse<'a>(
     kind: DefinitionKind,
     path: &'a Path,
@@ -167,6 +167,24 @@ fn field<'a>(
         .then(ident)
         .then_ignore(just(";").padded())
         .map(|(ty, name)| ParsedField { ty, name })
+}
+
+/// Require one complete identifier before using CLI input in a path or declaration.
+pub(crate) fn parse_name(input: &str) -> Result<String, String> {
+    identifier(Path::new("<argument>"))
+        .parse(input)
+        .into_result()
+        .map(|name| name.value)
+        .map_err(|_| format!("Invalid identifier `{input}`"))
+}
+
+/// Parse one CLI field using the same grammar as a source file.
+pub(crate) fn parse_field(input: &str) -> Result<ParsedField, String> {
+    let source = format!("{input};");
+    field(Path::new("<field>"))
+        .parse(&source)
+        .into_result()
+        .map_err(|_| format!("Expected a field like `i32 health`, got `{input}`"))
 }
 
 fn record_body<'a>(
