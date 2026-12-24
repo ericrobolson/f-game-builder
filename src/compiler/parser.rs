@@ -4,7 +4,7 @@
 use chumsky::prelude::*;
 
 use super::{DefinitionKind, Spanned};
-use std::path::{self, Path};
+use std::path::Path;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ParsedStruct {
@@ -42,6 +42,38 @@ pub enum ParsedSystemItem {
 pub struct ParsedSystem {
     pub name: Spanned<String>,
     pub items: Vec<Spanned<ParsedSystemItem>>,
+}
+
+impl ParsedSystem {
+    /// Borrow read references in source order, including duplicates.
+    pub fn reads(&self) -> impl Iterator<Item = &Spanned<String>> {
+        self.items
+            .iter()
+            .filter_map(|item| match &item.value {
+                ParsedSystemItem::Reads(components) => Some(components),
+                _ => None,
+            })
+            .flatten()
+    }
+
+    /// Borrow write references in source order, including duplicates.
+    pub fn writes(&self) -> impl Iterator<Item = &Spanned<String>> {
+        self.items
+            .iter()
+            .filter_map(|item| match &item.value {
+                ParsedSystemItem::Writes(components) => Some(components),
+                _ => None,
+            })
+            .flatten()
+    }
+
+    /// Borrow the first description. Validation reports any repeated clauses.
+    pub fn description(&self) -> Option<&Spanned<String>> {
+        self.items.iter().find_map(|item| match &item.value {
+            ParsedSystemItem::Description(description) => Some(description),
+            _ => None,
+        })
+    }
 }
 
 /// Decode names for lookup while retaining byte ranges in the original JSON.

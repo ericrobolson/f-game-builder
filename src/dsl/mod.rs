@@ -28,6 +28,12 @@ id_type!(EntityId);
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Dispatch(Vec<SystemId>);
 
+impl Dispatch {
+    pub fn systems(&self) -> &[SystemId] {
+        &self.0
+    }
+}
+
 #[derive(Default)]
 pub struct World {
     /// User-defined data structures.
@@ -63,7 +69,7 @@ impl World {
         if !batch.0.is_empty() {
             output.push(batch);
         }
-        output.dedup();
+
         output
     }
 }

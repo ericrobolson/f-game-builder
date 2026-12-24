@@ -141,6 +141,101 @@ fn rejects_duplicate_reads_clauses() {
 }
 
 #[test]
+fn parallelizes_independent_compiled_systems() {
+    use crate::dsl::SystemId;
+
+    let project = load_project(
+        &[],
+        &[(
+            "components.fg",
+            r#"
+            component Position {};
+            component Velocity {};
+            component Health {};
+            "#,
+        )],
+        &[(
+            "game.fg",
+            r#"
+            system Movement {
+                reads [Velocity];
+                writes [Position];
+            };
+
+            system Regeneration {
+                writes [Health];
+            };
+
+            system Render {
+                reads [Position];
+            };
+            "#,
+        )],
+        r#"["Movement", "Regeneration", "Render"]"#,
+    );
+
+    let world = project.lower().unwrap();
+    let batches = world.parallelized_dispatches();
+
+    assert_eq!(batches.len(), 2);
+
+    assert_eq!(
+        batches[0].systems(),
+        &[SystemId::from("Movement"), SystemId::from("Regeneration"),],
+    );
+
+    assert_eq!(batches[1].systems(), &[SystemId::from("Render")],);
+}
+
+#[test]
+fn schedules_repeated_writes_in_separate_batches() {
+    let project = load_project(
+        &[],
+        &[("health.fg", "component Health { i32 value; };")],
+        &[("combat.fg", "system Damage { writes [Health]; };")],
+        r#"["Damage", "Damage"]"#,
+    );
+
+    let world = project.lower().unwrap();
+
+    assert_eq!(world.system_dispatches.len(), 2);
+    assert_eq!(world.parallelized_dispatches().len(), 2);
+}
+
+#[test]
+fn lowers_systems_and_preserves_dispatch_order() {
+    use crate::dsl::SystemId;
+
+    let project = load_project(
+        &[],
+        &[],
+        &[(
+            "game.fg",
+            r#"
+            system Input {};
+            system Movement {};
+            system Render {};
+            "#,
+        )],
+        r#"["Input", "Movement", "Render", "Movement"]"#,
+    );
+
+    let world = project.lower().unwrap();
+
+    assert_eq!(world.systems.len(), 3);
+
+    assert_eq!(
+        world.system_dispatches,
+        vec![
+            SystemId::from("Input"),
+            SystemId::from("Movement"),
+            SystemId::from("Render"),
+            SystemId::from("Movement"),
+        ],
+    );
+}
+
+#[test]
 fn rejects_duplicate_description_clauses() {
     let project = load_project(
         &[],
