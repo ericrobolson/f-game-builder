@@ -48,6 +48,7 @@ mod tests {
             components: &[],
             structs: &[],
             dispatch: &dispatch,
+            systems: &[],
         });
         let unknown: Vec<_> = errors
             .iter()

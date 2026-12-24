@@ -14,7 +14,9 @@ pub use registry::{Definition, DefinitionKind, Registry};
 pub use source::{Sources, Span, Spanned};
 
 use crate::{
-    COMPONENTS_DIR, DISPATCH_FILE, STRUCTS_DIR, SYSTEMS_DIR, compiler::parser::ParsedComponent, dsl,
+    COMPONENTS_DIR, DISPATCH_FILE, STRUCTS_DIR, SYSTEMS_DIR,
+    compiler::parser::{ParsedComponent, ParsedSystem},
+    dsl,
 };
 use std::{fs, path::Path};
 use walkdir::WalkDir;
@@ -32,6 +34,8 @@ pub struct Project {
     pub parsed_structs: Vec<ParsedStruct>,
     /// Successfully registered components awaiting semantic valdiation.
     pub parsed_components: Vec<ParsedComponent>,
+    /// Successfully registered systems awaiting semantic validation.
+    pub parsed_systems: Vec<ParsedSystem>,
     /// System names in dispatch order, including repeated invocations.
     pub dispatch: Vec<Spanned<String>>,
 }
@@ -98,6 +102,12 @@ impl Project {
                                 Err(error) => self.diagnostics.push(error),
                             }
                         }
+                        ParsedDefinition::System(decl) => {
+                            match self.registry.register(kind, decl.name.clone()) {
+                                Ok(()) => self.parsed_systems.push(decl),
+                                Err(error) => self.diagnostics.push(error),
+                            }
+                        }
                     }
                 }
             }
@@ -144,6 +154,7 @@ impl Project {
             components: &self.parsed_components,
             structs: &self.parsed_structs,
             dispatch: &self.dispatch,
+            systems: &self.parsed_systems,
         }
     }
 

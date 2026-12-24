@@ -49,6 +49,31 @@ pub enum Diagnostic {
         /// Where the component was originally declared.
         declaration: Span,
     },
+    /// E012 reports an unknown component referenced by a system.
+    UnknownComponent(Spanned<String>),
+    /// E013 reports a repeated component within an access list.
+    DuplicateComponentAccess {
+        /// The first reference to the component.
+        original: Span,
+        /// The repeated component reference.
+        duplicate: Spanned<String>,
+    },
+    /// E014 reports a component declared for both reading and writing.
+    ConflictingComponentAccess {
+        /// The explicit read reference.
+        read: Spanned<String>,
+        /// The write reference, which already implies read access.
+        write: Span,
+    },
+    /// E015 reports a repeated clause within a system declaration.
+    DuplicateSystemClause {
+        /// The repeated keyword: reads, writes, or description.
+        clause: &'static str,
+        /// The first occurrence of the clause.
+        original: Span,
+        /// The repeated occurrence.
+        duplicate: Span,
+    },
 }
 
 impl Diagnostic {
@@ -195,6 +220,83 @@ impl Diagnostic {
                         .with_message("Component declared here"),
                 )
                 .with_help("Use a struct for shared data or EntityId to reference another entity.")
+                .finish()
+                .write(sources, out),
+            Diagnostic::UnknownComponent(component) => {
+                Report::build(ReportKind::Error, component.span.clone())
+                    .with_config(config)
+                    .with_code("E012")
+                    .with_message(format!("Unknown component `{}`", component.value))
+                    .with_label(
+                        Label::new(component.span.clone())
+                            .with_color(Color::Red)
+                            .with_message("No component with this name was defined"),
+                    )
+                    .with_help("Check the spelling or declare the missing component.")
+                    .finish()
+                    .write(sources, out)
+            }
+            Diagnostic::DuplicateComponentAccess {
+                original,
+                duplicate,
+            } => Report::build(ReportKind::Error, duplicate.span.clone())
+                .with_config(config)
+                .with_code("E013")
+                .with_message(format!("Duplicate component access `{}`", duplicate.value))
+                .with_label(
+                    Label::new(original.clone())
+                        .with_color(Color::Blue)
+                        .with_message("First referenced here"),
+                )
+                .with_label(
+                    Label::new(duplicate.span.clone())
+                        .with_color(Color::Red)
+                        .with_message("Repeated reference"),
+                )
+                .with_help("Remove the repeated component from the access list.")
+                .finish()
+                .write(sources, out),
+            Diagnostic::ConflictingComponentAccess { read, write } => Report::build(
+                ReportKind::Error,
+                read.span.clone(),
+            )
+            .with_config(config)
+            .with_code("E014")
+            .with_message(format!("Conflicting component access `{}`", read.value))
+            .with_label(
+                Label::new(read.span.clone())
+                    .with_color(Color::Red)
+                    .with_message("Read access declared here"),
+            )
+            .with_label(
+                Label::new(write.clone())
+                    .with_color(Color::Blue)
+                    .with_message("Write access declared here"),
+            )
+            .with_help(
+                "Write access already permits reading. Remove this component from the reads list.",
+            )
+            .finish()
+            .write(sources, out),
+            Diagnostic::DuplicateSystemClause {
+                clause,
+                original,
+                duplicate,
+            } => Report::build(ReportKind::Error, duplicate.clone())
+                .with_config(config)
+                .with_code("E015")
+                .with_message(format!("Duplicate system clause `{clause}`"))
+                .with_label(
+                    Label::new(original.clone())
+                        .with_color(Color::Blue)
+                        .with_message("First declared here"),
+                )
+                .with_label(
+                    Label::new(duplicate.clone())
+                        .with_color(Color::Red)
+                        .with_message("Repeated declaration"),
+                )
+                .with_help(format!("A system may contain only one `{clause}` clause."))
                 .finish()
                 .write(sources, out),
         }

@@ -4,7 +4,7 @@
 use chumsky::prelude::*;
 
 use super::{DefinitionKind, Spanned};
-use std::path::Path;
+use std::path::{self, Path};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ParsedStruct {
@@ -28,6 +28,20 @@ pub struct ParsedField {
 pub enum ParsedDefinition {
     Struct(ParsedStruct),
     Component(ParsedComponent),
+    System(ParsedSystem),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum ParsedSystemItem {
+    Reads(Vec<Spanned<String>>),
+    Writes(Vec<Spanned<String>>),
+    Description(Spanned<String>),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ParsedSystem {
+    pub name: Spanned<String>,
+    pub items: Vec<Spanned<ParsedSystemItem>>,
 }
 
 /// Decode names for lookup while retaining byte ranges in the original JSON.
@@ -56,7 +70,8 @@ pub fn parse<'a>(
     text: &'a str,
 ) -> Result<Vec<ParsedDefinition>, Vec<Rich<'a, char>>> {
     match kind {
-        DefinitionKind::System => Ok(vec![]),
+        DefinitionKind::System => parse_systems(path, text)
+            .map(|decls| decls.into_iter().map(ParsedDefinition::System).collect()),
         DefinitionKind::Component => parse_components(path, text)
             .map(|decls| decls.into_iter().map(ParsedDefinition::Component).collect()),
         DefinitionKind::Struct => parse_structs(path, text)
@@ -101,6 +116,16 @@ fn identifier<'a>(
         .padded()
 }
 
+fn component_list<'a>(
+    path: &'a Path,
+) -> impl Parser<'a, &'a str, Vec<Spanned<String>>, extra::Err<Rich<'a, char>>> + Clone {
+    identifier(path)
+        .separated_by(just(",").padded())
+        .allow_trailing()
+        .collect::<Vec<_>>()
+        .delimited_by(just("[").padded(), just("]").padded())
+}
+
 fn field<'a>(
     path: &'a Path,
 ) -> impl Parser<'a, &'a str, ParsedField, extra::Err<Rich<'a, char>>> + Clone {
@@ -143,9 +168,359 @@ fn component_decl<'a>(
         .map(|(name, fields)| ParsedComponent { name, fields })
 }
 
+fn system_item<'a>(
+    path: &'a Path,
+) -> impl Parser<'a, &'a str, Spanned<ParsedSystemItem>, extra::Err<Rich<'a, char>>> + Clone {
+    let reads = text::ascii::keyword("reads")
+        .ignore_then(component_list(path))
+        .map(ParsedSystemItem::Reads);
+
+    let writes = text::ascii::keyword("writes")
+        .ignore_then(component_list(path))
+        .map(ParsedSystemItem::Writes);
+
+    let description = text::ascii::keyword("description")
+        .ignore_then(string_literal(path))
+        .map(ParsedSystemItem::Description);
+
+    choice((reads, writes, description))
+        .then_ignore(just(";"))
+        .map_with(move |value, e| Spanned {
+            value,
+            span: (path.to_owned(), e.span().into_range()),
+        })
+        .padded()
+}
+
+fn system_body<'a>(
+    path: &'a Path,
+) -> impl Parser<'a, &'a str, Vec<Spanned<ParsedSystemItem>>, extra::Err<Rich<'a, char>>> + Clone {
+    system_item(path)
+        .repeated()
+        .collect::<Vec<_>>()
+        .delimited_by(just("{").padded(), just("}").padded())
+}
+
+fn system_decl<'a>(
+    path: &'a Path,
+) -> impl Parser<'a, &'a str, ParsedSystem, extra::Err<Rich<'a, char>>> + Clone {
+    text::ascii::keyword("system")
+        .padded()
+        .ignore_then(identifier(path))
+        .then(system_body(path))
+        .then_ignore(just(";").padded())
+        .map(|(name, items)| ParsedSystem { name, items })
+}
+
+fn parse_systems<'a>(
+    path: &'a Path,
+    text: &'a str,
+) -> Result<Vec<ParsedSystem>, Vec<Rich<'a, char>>> {
+    system_decl(path)
+        .repeated()
+        .collect::<Vec<_>>()
+        .padded()
+        .then_ignore(end())
+        .parse(text)
+        .into_result()
+}
+
+fn string_literal<'a>(
+    path: &'a Path,
+) -> impl Parser<'a, &'a str, Spanned<String>, extra::Err<Rich<'a, char>>> + Clone {
+    let escaped = just('\\').ignore_then(any());
+
+    none_of(['"', '\\'])
+        .or(escaped)
+        .repeated()
+        .delimited_by(just('"'), just('"'))
+        .to_slice()
+        .try_map(move |raw: &str, span: SimpleSpan| {
+            let value = serde_json::from_str::<String>(raw)
+                .map_err(|err| Rich::custom(span, err.to_string()))?;
+
+            Ok(Spanned {
+                value,
+                span: (path.to_owned(), span.into_range()),
+            })
+        })
+        .padded()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_multiple_systems() {
+        let path = Path::new("game.fg");
+
+        let systems = parse_systems(
+            path,
+            r#"
+            system Initialize {};
+
+            system Movement {
+                reads [Velocity];
+                writes [Position];
+            };
+
+            system Render {
+                reads [Position];
+            };
+            "#,
+        )
+        .unwrap();
+
+        assert_eq!(systems.len(), 3);
+
+        assert_eq!(systems[0].name.value, "Initialize");
+        assert_eq!(systems[1].name.value, "Movement");
+        assert_eq!(systems[2].name.value, "Render");
+
+        assert_eq!(systems[0].items.len(), 0);
+        assert_eq!(systems[1].items.len(), 2);
+        assert_eq!(systems[2].items.len(), 1);
+    }
+
+    #[test]
+    fn parses_system_decl() {
+        let path = Path::new("movement.fg");
+
+        let decl = system_decl(path)
+            .parse(
+                r#"system Movement {
+                    reads [Velocity, Time];
+                    writes [Position];
+                    description "Update position.";
+                };"#,
+            )
+            .into_result()
+            .unwrap();
+
+        assert_eq!(decl.name.value, "Movement");
+        assert_eq!(decl.name.span.1, 7..15);
+        assert_eq!(decl.items.len(), 3);
+    }
+
+    #[test]
+    fn parses_system_without_items() {
+        let path = Path::new("initialize.fg");
+
+        let decl = system_decl(path)
+            .parse("system Initialize {};")
+            .into_result()
+            .unwrap();
+
+        assert_eq!(decl.name.value, "Initialize");
+        assert!(decl.items.is_empty());
+    }
+
+    #[test]
+    fn parses_system_body() {
+        let path = Path::new("movement.fg");
+
+        let items = system_body(path)
+            .parse(
+                r#"{
+                    reads [Velocity, Time];
+                    writes [Position];
+                    description "Update position.";
+                }"#,
+            )
+            .into_result()
+            .unwrap();
+
+        assert_eq!(items.len(), 3);
+
+        assert!(matches!(items[0].value, ParsedSystemItem::Reads(_)));
+        assert!(matches!(items[1].value, ParsedSystemItem::Writes(_)));
+        assert!(matches!(items[2].value, ParsedSystemItem::Description(_)));
+    }
+
+    #[test]
+    fn parses_system_description() {
+        let path = Path::new("movement.fg");
+        let input = r#"description "Update position";"#;
+
+        let item = system_item(path).parse(input).into_result().unwrap();
+
+        let ParsedSystemItem::Description(description) = item.value else {
+            panic!("Expected a description declaration");
+        };
+
+        assert_eq!(description.value, "Update position");
+        assert_eq!(description.span.1, 12..29);
+        assert_eq!(item.span.1, 0..input.len());
+    }
+
+    #[test]
+    fn parses_string_literal_edge_cases() {
+        let path = Path::new("movement.fg");
+
+        for (input, expected) in [
+            (r#""""#, ""),
+            (r#""Hello\nWorld""#, "Hello\nWorld"),
+            (r#""Hello\tWorld""#, "Hello\tWorld"),
+            (r#""Say \"Hello\"""#, "Say \"Hello\""),
+            (r#""C:\\Games""#, "C:\\Games"),
+            (r#""こんにちは""#, "こんにちは"),
+            (r#""\u0041""#, "A"),
+        ] {
+            let literal = string_literal(path).parse(input).into_result().unwrap();
+
+            assert_eq!(literal.value, expected);
+            assert_eq!(literal.span.1, 0..input.len());
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_string_literals() {
+        let path = Path::new("movement.fg");
+
+        for input in [
+            r#""unterminated"#,
+            r#""invalid\q""#,
+            r#""\uZZZZ""#,
+            r#"unquoted"#,
+            "\"raw\nnewline\"",
+        ] {
+            assert!(
+                string_literal(path).parse(input).has_errors(),
+                "Expected syntax error for {input:?}",
+            );
+        }
+    }
+
+    #[test]
+    fn parses_string_literal() {
+        let path = Path::new("movement.fg");
+
+        let literal = string_literal(path)
+            .parse(r#""Update position""#)
+            .into_result()
+            .unwrap();
+
+        assert_eq!(literal.value, "Update position");
+        assert_eq!(literal.span.1, 0..17);
+    }
+
+    #[test]
+    fn parses_system_writes() {
+        let path = Path::new("combat.fg");
+
+        let item = system_item(path)
+            .parse("writes [Health, Mana];")
+            .into_result()
+            .unwrap();
+
+        let ParsedSystemItem::Writes(components) = item.value else {
+            panic!("Expected a writes declaration");
+        };
+
+        assert_eq!(components.len(), 2);
+        assert_eq!(components[0].value, "Health");
+        assert_eq!(components[1].value, "Mana");
+        assert_eq!(item.span.1, 0..22);
+    }
+
+    #[test]
+    fn parses_system_reads() {
+        let path = Path::new("combat.fg");
+
+        let item = system_item(path)
+            .parse("reads [Health, Mana];")
+            .into_result()
+            .unwrap();
+
+        let ParsedSystemItem::Reads(components) = item.value else {
+            panic!("Expected a reads declaration");
+        };
+
+        assert_eq!(components.len(), 2);
+        assert_eq!(components[0].value, "Health");
+        assert_eq!(components[1].value, "Mana");
+        assert_eq!(item.span.1, 0..21);
+    }
+
+    #[test]
+    fn preserves_duplicate_component_references() {
+        let path = Path::new("combat.fg");
+
+        let components = component_list(path)
+            .parse("[Health, Health]")
+            .into_result()
+            .unwrap();
+
+        assert_eq!(components.len(), 2);
+        assert_ne!(components[0].span, components[1].span);
+    }
+
+    #[test]
+    fn rejects_malformed_component_lists() {
+        let path = Path::new("combat.fg");
+
+        for input in [
+            "[Health Mana]",
+            "[Health,, Mana]",
+            "[,Health]",
+            "[Health",
+            "Health]",
+            "[123]",
+        ] {
+            assert!(
+                component_list(path).parse(input).has_errors(),
+                "Expected syntax error for {input}",
+            );
+        }
+    }
+
+    #[test]
+    fn parses_multiline_component_list_with_trailing_comma() {
+        let path = Path::new("combat.fg");
+
+        let components = component_list(path)
+            .parse(
+                r#"[
+                    Health,
+                    Mana,
+                ]"#,
+            )
+            .into_result()
+            .unwrap();
+
+        assert_eq!(components.len(), 2);
+        assert_eq!(components[0].value, "Health");
+        assert_eq!(components[1].value, "Mana");
+    }
+
+    #[test]
+    fn parses_empty_component_list() {
+        let path = Path::new("combat.fg");
+
+        let components = component_list(path).parse("[]").into_result().unwrap();
+
+        assert!(components.is_empty());
+    }
+
+    #[test]
+    fn parses_component_list() {
+        let path = Path::new("combat.fg");
+
+        let components = component_list(path)
+            .parse("[Health, Mana, Stamina]")
+            .into_result()
+            .unwrap();
+
+        assert_eq!(components.len(), 3);
+        assert_eq!(components[0].value, "Health");
+        assert_eq!(components[1].value, "Mana");
+        assert_eq!(components[2].value, "Stamina");
+
+        assert_eq!(components[0].span.1, 1..7);
+        assert_eq!(components[1].span.1, 9..13);
+        assert_eq!(components[2].span.1, 15..22);
+    }
 
     #[test]
     fn parses_multiple_components() {

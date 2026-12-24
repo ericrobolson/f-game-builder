@@ -1,7 +1,10 @@
 mod cycles;
 mod dispatch;
 mod fields;
+mod systems;
 mod types;
+
+use crate::compiler::parser::ParsedSystem;
 
 use super::*;
 
@@ -10,6 +13,7 @@ pub struct ValidationContext<'a> {
     pub registry: &'a Registry,
     pub structs: &'a [ParsedStruct],
     pub components: &'a [ParsedComponent],
+    pub systems: &'a [ParsedSystem],
 }
 
 impl ValidationContext<'_> {
@@ -29,6 +33,7 @@ pub fn validate(ctx: &ValidationContext) -> Vec<Diagnostic> {
     diagnostics.extend(types::validate(ctx));
     diagnostics.extend(fields::validate(ctx));
     diagnostics.extend(cycles::validate(ctx));
+    diagnostics.extend(systems::validate(ctx));
 
     diagnostics
 }
@@ -47,6 +52,10 @@ fn struct_fixture(text: &str) -> Project {
             ParsedDefinition::Component(decl) => {
                 project.registry.register(kind, decl.name.clone()).unwrap();
                 project.parsed_components.push(decl);
+            }
+            ParsedDefinition::System(decl) => {
+                project.registry.register(kind, decl.name.clone()).unwrap();
+                project.parsed_systems.push(decl);
             }
         }
     }

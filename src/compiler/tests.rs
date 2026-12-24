@@ -3,9 +3,10 @@ use super::*;
 
 /// Load an isolated project, then remove the files before rendering diagnostics.
 /// This also checks that source snapshots survive changes on disk.
-fn load_with_components(
+fn load_project(
     structs: &[(&str, &str)],
     components: &[(&str, &str)],
+    systems: &[(&str, &str)],
     dispatch: &str,
 ) -> Project {
     let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
@@ -18,10 +19,21 @@ fn load_with_components(
     for (name, text) in components {
         fs::write(root.join(COMPONENTS_DIR).join(name), text).unwrap();
     }
+    for (name, text) in systems {
+        fs::write(root.join(SYSTEMS_DIR).join(name), text).unwrap();
+    }
     fs::write(root.join(DISPATCH_FILE), dispatch).unwrap();
     let project = Project::load(&root);
     fs::remove_dir_all(root).unwrap();
     project
+}
+
+fn load_with_components(
+    structs: &[(&str, &str)],
+    components: &[(&str, &str)],
+    dispatch: &str,
+) -> Project {
+    load_project(structs, components, &[], dispatch)
 }
 
 fn load(structs: &[(&str, &str)], dispatch: &str) -> Project {
@@ -46,6 +58,226 @@ fn assert_reports(mut project: Project, expected: &[&[&str]]) {
             );
         }
     }
+}
+
+#[test]
+fn rejects_duplicate_system_reads() {
+    let project = load_project(
+        &[],
+        &[("health.fg", "component Health {};")],
+        &[("combat.fg", "system Combat { reads [Health, Health]; };")],
+        "[]",
+    );
+
+    assert_reports(
+        project,
+        &[&[
+            "E013",
+            "Duplicate component access `Health`",
+            "First referenced here",
+            "Repeated reference",
+            "combat.fg",
+        ]],
+    );
+}
+
+#[test]
+fn rejects_conflicting_component_access() {
+    let project = load_project(
+        &[],
+        &[(
+            "components.fg",
+            r#"
+            component Health {};
+            component Mana {};
+            component Strength {};
+            "#,
+        )],
+        &[(
+            "combat.fg",
+            r#"
+            system Combat {
+                reads [Health, Strength];
+                writes [Health, Mana];
+            };
+            "#,
+        )],
+        "[]",
+    );
+
+    assert_reports(
+        project,
+        &[&[
+            "E014",
+            "Conflicting component access `Health`",
+            "Read access declared here",
+            "Write access declared here",
+            "combat.fg",
+        ]],
+    );
+}
+
+#[test]
+fn rejects_duplicate_reads_clauses() {
+    let project = load_project(
+        &[],
+        &[("components.fg", "component Health {}; component Mana {};")],
+        &[(
+            "combat.fg",
+            "system Combat { reads [Health]; reads [Mana]; };",
+        )],
+        "[]",
+    );
+
+    assert_reports(
+        project,
+        &[&[
+            "E015",
+            "Duplicate system clause `reads`",
+            "First declared here",
+            "Repeated declaration",
+        ]],
+    );
+}
+
+#[test]
+fn rejects_duplicate_description_clauses() {
+    let project = load_project(
+        &[],
+        &[],
+        &[(
+            "combat.fg",
+            r#"
+            system Combat {
+                description "First description.";
+                description "Second description.";
+            };
+            "#,
+        )],
+        "[]",
+    );
+
+    assert_reports(
+        project,
+        &[&[
+            "E015",
+            "Duplicate system clause `description`",
+            "First declared here",
+            "Repeated declaration",
+        ]],
+    );
+}
+
+#[test]
+fn rejects_duplicate_writes_clauses() {
+    let project = load_project(
+        &[],
+        &[("components.fg", "component Health {}; component Mana {};")],
+        &[(
+            "combat.fg",
+            "system Combat { writes [Health]; writes [Mana]; };",
+        )],
+        "[]",
+    );
+
+    assert_reports(
+        project,
+        &[&[
+            "E015",
+            "Duplicate system clause `writes`",
+            "First declared here",
+            "Repeated declaration",
+        ]],
+    );
+}
+
+#[test]
+fn permits_component_access_across_systems() {
+    let project = load_project(
+        &[],
+        &[("health.fg", "component Health {};")],
+        &[(
+            "combat.fg",
+            r#"
+            system Combat {
+                writes [Health];
+            };
+
+            system Render {
+                reads [Health];
+            };
+            "#,
+        )],
+        "[]",
+    );
+
+    assert!(project.diagnostics.is_empty());
+}
+
+#[test]
+fn rejects_duplicate_system_writes() {
+    let project = load_project(
+        &[],
+        &[("health.fg", "component Health {};")],
+        &[("combat.fg", "system Combat { writes [Health, Health]; };")],
+        "[]",
+    );
+
+    assert_reports(
+        project,
+        &[&[
+            "E013",
+            "Duplicate component access `Health`",
+            "First referenced here",
+            "Repeated reference",
+            "combat.fg",
+        ]],
+    );
+}
+
+#[test]
+fn rejects_unknown_system_component_references() {
+    let project = load_project(
+        &[],
+        &[("health.fg", "component Health { i32 value; };")],
+        &[(
+            "combat.fg",
+            r#"
+            system Combat {
+                reads [Health, Strength];
+                writes [Mana];
+            };
+            "#,
+        )],
+        r#"["Combat"]"#,
+    );
+
+    assert_reports(
+        project,
+        &[
+            &["E012", "Unknown component `Strength`", "combat.fg"],
+            &["E012", "Unknown component `Mana`", "combat.fg"],
+        ],
+    );
+}
+
+#[test]
+fn project_loads_system_from_fg_file() {
+    let project = load_project(
+        &[],
+        &[],
+        &[("initialize.fg", "system Initialize {};")],
+        r#"["Initialize"]"#,
+    );
+
+    assert!(project.diagnostics.is_empty());
+
+    assert!(
+        project
+            .registry
+            .get(DefinitionKind::System, "Initialize")
+            .is_some()
+    );
 }
 
 #[test]
